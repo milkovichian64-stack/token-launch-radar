@@ -1,8 +1,8 @@
-// Token Radar (model radar-2) — a token-radar-01 entry, Node 22, standard library only.
+// Token Radar (model radar-3) — a token-radar-01 entry, Node 22, standard library only.
 //
 // The program reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), scores every
-// pre-token protocol with the model in lib/model.ts (TVL x category multiple x momentum x tokenless
-// maturity x chain reach, snapshot fields only), writes the ranked board to /output/board.json, and
+// pre-token protocol with the model in lib/model.ts (TVL x category multiple x momentum x dollar inflow
+// x tokenless maturity x chain reach, snapshot fields only), writes the ranked board to /output/board.json, and
 // copies this repository's dashboard/ and screenshots/ to /output. Last, it writes /output/dossier.json,
 // the summary the judge reads, with the vendored make.fun library.
 //

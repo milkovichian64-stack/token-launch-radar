@@ -1,4 +1,4 @@
-// Token Radar model v2: one snapshot in, one ranked board out.
+// Token Radar model v3: one snapshot in, one ranked board out.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a
 // ceiling) and adds every other rankable protocol that records no token, so
@@ -15,20 +15,30 @@
 //   category_mult  = revenue-model multiple for the protocol's category
 //   growth_mult    = 1 + clamp(change_7d, -50, 100) / 100 * 0.65
 //                    (change_7d null counts as 0: no news is not growth)
+//   inflow_usd     = tvl_usd * max(change_7d, 0) / 100
+//                    (the dollars that actually arrived in the last 7 days)
+//   inflow_mult    = 1 + 0.10 * clamp(log10(1 + inflow_usd) - 5, 0, 2.5)
+//                    (a percentage move on a tiny base is cheap talk; the log
+//                    scale means only large absolute inflows earn the full
+//                    1.25x, and outflows earn nothing extra — the growth
+//                    multiplier already punishes them)
 //   maturity_mult  = 0.55 + 0.55 * sqrt(min(age_days, 1825) / 1825)
 //                    (unknown age counts as 365 days; the square root means
 //                    the first tokenless years earn trust fastest)
 //   reach_mult     = 1 + 0.04 * min(chains - 1, 7)
 //                    (each extra chain up to seven adds distribution reach)
 //   implied_value  = max(1, round(tvl_usd * category_mult * growth_mult
-//                                  * maturity_mult * reach_mult))
+//                                  * inflow_mult * maturity_mult * reach_mult))
 //
 // Rationale: TVL is capital users already trust the protocol with. A token
 // capitalises a slice of that trust, and the slice differs by business model:
 // trading venues and chains historically capitalise far above their TVL,
 // lending books below them, bridges lowest because most bridge TVL is pass-
 // through collateral. Momentum (7d TVL growth), survival without a token
-// (age) and distribution (chain count) adjust the slice up or down.
+// (age) and distribution (chain count) adjust the slice up or down. The
+// inflow factor separates real demand from percentage noise: a +80% week on
+// $6M of TVL moved about $5M, while a +5% week on $3B moved $150M, and the
+// model credits the dollars, not the headline percentage.
 
 export interface SnapshotProtocol {
   slug: string;
@@ -61,6 +71,9 @@ export interface ModelConstants {
   unknown_age_days: number;
   reach_per_chain: number;
   reach_max_extra: number;
+  inflow_weight: number;
+  inflow_log_floor: number;
+  inflow_log_span: number;
   default_category_multiple: number;
 }
 
@@ -74,10 +87,13 @@ export const MODEL: ModelConstants = {
   unknown_age_days: 365,
   reach_per_chain: 0.04,
   reach_max_extra: 7,
+  inflow_weight: 0.1,
+  inflow_log_floor: 5,
+  inflow_log_span: 2.5,
   default_category_multiple: 0.35,
 };
 
-export const MODEL_VERSION = 'radar-2';
+export const MODEL_VERSION = 'radar-3';
 
 /** Category multiples: how much of TVL a token for that business model capitalises. */
 export function categoryMultiple(category: string | null): number {
@@ -86,6 +102,7 @@ export function categoryMultiple(category: string | null): number {
   if (c.includes('derivative') || c.includes('perpetual') || c.includes('options')) return 0.62;
   if (c.includes('dex')) return 0.55;
   if (c.includes('prediction')) return 0.5;
+  if (c.includes('basis')) return 0.45;
   if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return 0.42;
   if (c.includes('curator') || c.includes('allocator')) return 0.4;
   if (c.includes('yield') || c.includes('farm') || c.includes('liquidity')) return 0.38;
@@ -125,6 +142,8 @@ export interface BoardRow {
     category_multiple: number;
     growth_pct: number;
     growth_multiplier: number;
+    inflow_usd: number;
+    inflow_multiplier: number;
     maturity_multiplier: number;
     reach_multiplier: number;
     age_days: number | null;
@@ -147,6 +166,8 @@ export interface RadarRow {
   watchlist: boolean;
   category_multiple: number;
   growth_multiplier: number;
+  inflow_usd: number;
+  inflow_multiplier: number;
   maturity_multiplier: number;
   reach_multiplier: number;
 }
@@ -200,17 +221,20 @@ export function impliedValue(
   protocol: SnapshotProtocol,
   asOf: string,
   model: ModelConstants,
-): { implied: number; growthPct: number; growthMult: number; maturityMult: number; reachMult: number; catMult: number; age: number | null } {
+): { implied: number; growthPct: number; growthMult: number; inflowUsd: number; inflowMult: number; maturityMult: number; reachMult: number; catMult: number; age: number | null } {
   const age = ageDays(asOf, protocol.listed_at);
   const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, finite(protocol.change_7d, 0)));
   const growthMult = 1 + (growthPct / 100) * model.growth_weight;
+  const inflowUsd = Math.max(0, (protocol.tvl_usd * Math.max(finite(protocol.change_7d, 0), 0)) / 100);
+  const inflowMult =
+    1 + model.inflow_weight * Math.min(Math.max(Math.log10(1 + inflowUsd) - model.inflow_log_floor, 0), model.inflow_log_span);
   const ageForModel = age ?? model.unknown_age_days;
   const maturityMult =
     model.maturity_base + model.maturity_range * Math.sqrt(Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days);
   const reachMult = 1 + model.reach_per_chain * Math.min(Math.max(protocol.chains.length - 1, 0), model.reach_max_extra);
   const catMult = categoryMultiple(protocol.category);
-  const implied = Math.max(1, Math.round(protocol.tvl_usd * catMult * growthMult * maturityMult * reachMult));
-  return { implied, growthPct, growthMult, maturityMult, reachMult, catMult, age };
+  const implied = Math.max(1, Math.round(protocol.tvl_usd * catMult * growthMult * inflowMult * maturityMult * reachMult));
+  return { implied, growthPct, growthMult, inflowUsd, inflowMult, maturityMult, reachMult, catMult, age };
 }
 
 const VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
@@ -281,6 +305,8 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       category_multiple: s.catMult,
       growth_pct: s.growthPct,
       growth_multiplier: round4(s.growthMult),
+      inflow_usd: Math.round(s.inflowUsd),
+      inflow_multiplier: round4(s.inflowMult),
       maturity_multiplier: round4(s.maturityMult),
       reach_multiplier: round4(s.reachMult),
       age_days: s.age,
@@ -474,6 +500,8 @@ export function radarRow(row: BoardRow): RadarRow {
     watchlist: row.watchlist,
     category_multiple: row.model.category_multiple,
     growth_multiplier: row.model.growth_multiplier,
+    inflow_usd: row.model.inflow_usd,
+    inflow_multiplier: row.model.inflow_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
     reach_multiplier: row.model.reach_multiplier,
   };

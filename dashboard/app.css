@@ -74,6 +74,17 @@ tbody tr:last-child td{border-bottom:0}
 .tag.early{color:var(--amber);border-color:#4a3a17;background:#241b07}
 .tag.live{color:var(--muted);border-color:var(--line2);background:var(--bg2)}
 .model{margin-top:16px;padding:22px 24px;display:grid;gap:12px}
+.spot{display:grid;grid-template-columns:1.25fr .75fr;gap:16px;margin-top:2px}
+.spot-col{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:18px 20px;display:grid;gap:12px;align-content:start}
+.spot-col p{max-width:52ch}
+.spot-list{display:grid;gap:2px}
+.spot-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:0;background:none;padding:7px 8px;border-radius:8px;color:var(--ink)}
+.spot-row:hover{background:var(--surface2)}
+.spot-name{flex:0 0 170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550}
+.spot-bar{flex:1;height:6px;border-radius:3px;background:#1c2a3a;overflow:hidden}
+.spot-bar i{display:block;height:100%;background:linear-gradient(90deg,var(--accent-dim),var(--accent))}
+.risks{margin:0;padding-left:18px;display:grid;gap:8px;color:var(--muted);font-size:13.5px}
+.risks li::marker{color:var(--amber)}
 .model h2{color:var(--ink)}
 .formula{font-family:var(--mono);font-size:13px;line-height:1.8;color:var(--accent);background:var(--bg2);border:1px solid var(--line);border-radius:var(--r);padding:13px 16px;overflow-wrap:anywhere}
 .model p{color:var(--muted);font-size:13.5px;max-width:95ch}
@@ -101,5 +112,5 @@ tbody tr:last-child td{border-bottom:0}
 .steps b{display:block;font-weight:550;font-size:14px}
 .cost{display:block;color:var(--amber);font-size:12px;font-family:var(--mono);margin-top:3px}
 .foot{margin-top:26px;color:var(--faint);font-size:12px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
-@media(max-width:900px){.shell{padding:18px 14px 44px}.hero{grid-template-columns:1fr;gap:18px}h1{font-size:26px}.field input{min-width:0;width:100%}.count{margin-left:0}}
+@media(max-width:900px){.shell{padding:18px 14px 44px}.hero{grid-template-columns:1fr;gap:18px}.spot{grid-template-columns:1fr}h1{font-size:26px}.field input{min-width:0;width:100%}.count{margin-left:0}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

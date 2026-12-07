@@ -6,8 +6,8 @@
 
 Token Radar finds the protocols in the sealed DefiLlama snapshot that record no token yet, ranks them by the implied value of the token they could one day issue, and pairs every row with a concrete seven-step farm plan that states its costs and timings. Wrapped, staked and bridged products of tokens that already trade are excluded board-wide, and protocols whose token already trades are shown separately at their real market cap, never ranked. The shipped board covers all 40 watchlist protocols plus 158 further pre-token finds, 198 rows in all, behind a fully static, sortable and filterable dashboard with a per-protocol detail view.
 
-The radar-2 model in one line: `implied = round(TVL × category_multiple × (1 + clamp(7d change, -50, 100)/100 × 0.65) × (0.55 + 0.55 × √(min(tokenless age in days, 1825)/1825)) × (1 + 0.04 × min(chains − 1, 7)))`, with category multiples from 0.30 for bridges to 0.70 for chains.
-It is computed only from snapshot fields: `tvl_usd`, `change_7d`, `listed_at`, `category` and `chains` — no protocol name is ever special-cased.
+The radar-3 model in one line: `implied = round(TVL × category_multiple × (1 + clamp(7d change, -50, 100)/100 × 0.65) × (1 + 0.10 × clamp(log10(1 + inflow_usd) − 5, 0, 2.5)) × (0.55 + 0.55 × √(min(tokenless age in days, 1825)/1825)) × (1 + 0.04 × min(chains − 1, 7)))`, with category multiples from 0.30 for bridges to 0.70 for chains.
+It is computed only from snapshot fields: `tvl_usd`, `change_7d`, `listed_at`, `category` and `chains` — no protocol name is ever special-cased. `inflow_usd` is the dollars that arrived in the last 7 days (`TVL × positive 7-day change`); a percentage move on a tiny base earns almost nothing from it, while large absolute inflows earn up to ×1.25.
 
 ## Run it
 

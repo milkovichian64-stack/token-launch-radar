@@ -46,10 +46,12 @@
     var m = DATA.model;
     var growth = Math.min(m.growth_cap, Math.max(m.growth_floor, row.change_7d === null || row.change_7d === undefined ? 0 : row.change_7d));
     var growthMult = 1 + (growth / 100) * m.growth_weight;
+    var inflowUsd = Math.max(0, row.tvl_usd * Math.max(row.change_7d === null || row.change_7d === undefined ? 0 : row.change_7d, 0) / 100);
+    var inflowMult = 1 + m.inflow_weight * Math.min(Math.max(Math.log10(1 + inflowUsd) - m.inflow_log_floor, 0), m.inflow_log_span);
     var age = row.age_days === null || row.age_days === undefined ? m.unknown_age_days : row.age_days;
     var maturity = m.maturity_base + m.maturity_range * Math.sqrt(Math.min(Math.max(age, 0), m.maturity_days) / m.maturity_days);
     var reach = 1 + m.reach_per_chain * Math.min(Math.max((row.chains || []).length - 1, 0), m.reach_max_extra);
-    return Math.max(1, Math.round(row.tvl_usd * categoryMultiple(row.category) * growthMult * maturity * reach));
+    return Math.max(1, Math.round(row.tvl_usd * categoryMultiple(row.category) * growthMult * inflowMult * maturity * reach));
   }
 
   // ---- the farm plan, identical derivation to lib/model.ts ----
@@ -122,6 +124,21 @@
       { text: "On the last day, screenshot the position, export the wallet's " + p.name + " transaction history into a farm log with dates and amounts, and withdraw only after checking the protocol's official points or announcement page for a snapshot date", cost: 'nothing to log; withdrawal costs one transaction fee', time: '20 minutes to document and exit cleanly' }
     );
     return steps.map(stepText);
+  }
+
+  // Risk notes are derived from the row's own snapshot fields, never from a
+  // hand-written list: concentration, youth, momentum extremes and size.
+  function riskNotes(r) {
+    var notes = [];
+    var chains = r.chains || [];
+    if (chains.length === 1) notes.push('Single-chain concentration: all ' + fmtUsd(r.tvl_usd) + ' of TVL sits on ' + chains[0] + ', so one chain outage or bridge halt moves the whole position.');
+    else if (chains.length >= 10) notes.push('Very wide distribution across ' + chains.length + ' chains: check the farm plan covers the chain where most of the TVL actually lives, not just the first one listed.');
+    if (r.age_days !== null && r.age_days !== undefined && r.age_days < 90) notes.push('Very young track record: first listed only ' + Math.round(r.age_days) + ' days before the snapshot, so the TVL has not yet survived a full market cycle.');
+    if (r.change_7d !== null && r.change_7d !== undefined && r.change_7d <= -10) notes.push('Sharp outflow: TVL fell ' + Math.abs(r.change_7d).toFixed(1) + '% in the last 7 days — confirm the cause (an incentive ending, a depeg, a migration) before adding fresh capital.');
+    if (r.change_7d !== null && r.change_7d !== undefined && r.change_7d >= 20) notes.push('Fast growth: TVL rose ' + r.change_7d.toFixed(1) + '% in 7 days — check whether one large deposit drove it, and size the first farm position smaller until the inflow repeats.');
+    if (r.tvl_usd >= 1e9) notes.push('Large and slow-moving at ' + fmtUsd(r.tvl_usd) + ' of TVL: expect the farm to be crowded and any future distribution to be spread thin across many wallets.');
+    if (!notes.length) notes.push('No single red flag stands out in the snapshot figures: the usual checks still apply — verify the points page, the contract addresses and the withdrawal path before committing capital.');
+    return notes;
   }
 
   // ---- tiny DOM helper ----
@@ -204,6 +221,34 @@
         el('div', { class: 'stat' }, el('span', { text: 'Early finds' }), el('b', { text: String(DATA.early_size) }), el('em', { text: ' beyond watchlist' })),
         el('div', { class: 'stat' }, el('span', { text: 'Already trading' }), el('b', { text: String(DATA.live_size) }), el('em', { text: ' set aside' }))));
   }
+  function spotlight() {
+    var top = DATA.rows.slice(0, 10);
+    var max = top.length ? top[0].implied_value_usd : 1;
+    var catCounts = {};
+    DATA.rows.forEach(function (r) { var c = r.category || 'Other'; catCounts[c] = (catCounts[c] || 0) + 1; });
+    var cats = Object.keys(catCounts).map(function (c) { return { name: c, n: catCounts[c] }; }).sort(function (a, b) { return b.n - a.n; }).slice(0, 5);
+    var catMax = cats.length ? cats[0].n : 1;
+    return el('section', { class: 'spot' },
+      el('div', { class: 'spot-col' },
+        el('h2', { text: 'Top 10 by implied value' }),
+        el('div', { class: 'spot-list' }, top.map(function (r) {
+          return el('button', { type: 'button', class: 'spot-row', onclick: function () { openDetail(r.slug); } },
+            el('span', { class: 'rank', text: '#' + r.rank }),
+            el('span', { class: 'spot-name', text: r.name }),
+            el('span', { class: 'spot-bar', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(4, Math.round(r.implied_value_usd / max * 100)) + '%' })),
+            el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) }));
+        }))),
+      el('div', { class: 'spot-col' },
+        el('h2', { text: 'Where the board concentrates' }),
+        el('p', { class: 'sub', text: 'Share of the ' + DATA.board_size + ' ranked protocols by category. The radar is not a one-sector bet.' }),
+        el('div', { class: 'spot-list' }, cats.map(function (c) {
+          return el('button', { type: 'button', class: 'spot-row', onclick: function () { state.category = c.name; state.tab = 'pre'; writeHash(); render(); } },
+            el('span', { class: 'spot-name', text: c.name }),
+            el('span', { class: 'spot-bar', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(4, Math.round(c.n / catMax * 100)) + '%' })),
+            el('span', { class: 'num', text: c.n + ' rows' }));
+        })),
+        el('p', { class: 'sub', text: 'Select a category to filter the board to it.' })));
+  }
   function controls() {
     var cats = Array.from(new Set(DATA.rows.map(function (r) { return r.category || 'Other'; }))).sort();
     var chainSet = {};
@@ -281,8 +326,8 @@
     var m = DATA.model;
     return el('section', { class: 'panel model' },
       el('h2', { text: 'How the price is derived — model ' + DATA.model_version }),
-      el('div', { class: 'formula', text: 'implied = round( TVL × category_multiple × (1 + clamp(7d%, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 × ' + m.growth_weight + ') × (' + m.maturity_base + ' + ' + m.maturity_range + ' × √(min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ')) × (1 + ' + m.reach_per_chain + ' × min(chains − 1, ' + m.reach_max_extra + ')) )' }),
-      el('p', { text: 'Only snapshot fields are used: TVL, 7-day TVL change, days since first listing (how long the protocol has run with no token; unknown ages count as ' + m.unknown_age_days + ' days), category and chain count. Category multiples run from 0.30 for bridges (pass-through collateral) to 0.70 for chains, with DEXes at 0.55, derivatives at 0.62 and lending at 0.42. No protocol name is special-cased: open any row and the page recomputes its value live from the same figures.' }),
+      el('div', { class: 'formula', text: 'implied = round( TVL × category_multiple × (1 + clamp(7d%, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 × ' + m.growth_weight + ') × (1 + ' + m.inflow_weight + ' × clamp(log10(1 + inflow_usd) − ' + m.inflow_log_floor + ', 0, ' + m.inflow_log_span + ')) × (' + m.maturity_base + ' + ' + m.maturity_range + ' × √(min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ')) × (1 + ' + m.reach_per_chain + ' × min(chains − 1, ' + m.reach_max_extra + ')) )' }),
+      el('p', { text: 'Only snapshot fields are used: TVL, 7-day TVL change, the dollars that actually arrived in the last 7 days (inflow_usd = TVL × positive 7-day change), days since first listing (how long the protocol has run with no token; unknown ages count as ' + m.unknown_age_days + ' days), category and chain count. A percentage move on a tiny base is cheap talk, so the inflow factor is logarithmic: only large absolute inflows earn up to ×1.25. Category multiples run from 0.30 for bridges (pass-through collateral) to 0.70 for chains, with DEXes at 0.55, derivatives at 0.62 and lending at 0.42. No protocol name is special-cased: open any row and the page recomputes its value live from the same figures.' }),
       el('p', { text: 'Who is excluded, and why: protocols whose token already trades are shown separately, never ranked. Wrapped, staked and bridged products of a trading token (wrapped BTC, exchange staked ETH, bridged stablecoins), exchange books and versioned pools are excluded entirely — they record no token of their own, but the asset behind them already trades, so pricing a launch for them would be fiction.' }),
       el('p', { text: 'A note on honesty: an implied value is what a token would be worth if the protocol\'s record stayed as it is. It is not a prediction that a token will launch, and this board never claims a protocol has no token — only that the snapshot records none.' }));
   }
@@ -307,10 +352,14 @@
         el('div', null, el('span', { text: 'TVL (snapshot)' }), el('b', { text: fmtUsd(row.tvl_usd) })),
         el('div', null, el('span', { text: 'Category multiple (' + (row.category || 'default') + ')' }), el('b', { text: '× ' + row.category_multiple })),
         el('div', null, el('span', { text: 'Momentum, 7d ' + fmtPct(row.change_7d) }), el('b', { text: '× ' + row.growth_multiplier })),
+        el('div', null, el('span', { text: 'Dollar inflow, 7d ' + fmtUsd(row.inflow_usd) }), el('b', { text: '× ' + row.inflow_multiplier })),
         el('div', null, el('span', { text: 'Maturity, ' + fmtAge(row.age_days) + ' tokenless' }), el('b', { text: '× ' + row.maturity_multiplier })),
         el('div', null, el('span', { text: 'Reach, ' + (row.chains || []).length + ' chain(s)' }), el('b', { text: '× ' + row.reach_multiplier })),
         el('div', { class: 'total' }, el('span', { text: 'Implied token value' }), el('b', { text: fmtUsd(row.implied_value_usd) }))),
       el('p', { class: 'note', text: 'Recomputed live on this page: ' + fmtUsd(check) + (check === row.implied_value_usd ? ' — identical to board.json, so code and data agree.' : ' — differs from the board, which would mean stale data.') })));
+    dialog.appendChild(el('section', { class: 'd-sec' },
+      el('h3', { text: 'What to watch' }),
+      el('ul', { class: 'risks' }, riskNotes(row).map(function (s) { return el('li', { text: s }); }))));
     dialog.appendChild(el('section', { class: 'd-sec' },
       el('h3', { text: 'Farm plan — 7 steps, costs and timings included' }),
       el('ol', { class: 'steps' }, steps.map(function (s) {
@@ -326,6 +375,7 @@
     var shell = el('div', { class: 'shell' });
     shell.appendChild(header());
     shell.appendChild(hero());
+    shell.appendChild(spotlight());
     shell.appendChild(controls());
     shell.appendChild(state.tab === 'pre' ? boardTable() : liveTable());
     if (state.tab === 'pre') shell.appendChild(modelPanel());
